@@ -1,0 +1,5 @@
+name: load-balancing
+title: "Load Balancing — Spread Traffic So No Server Falls Over"
+description: "Add load balancing to any backend in any language or framework: what a load balancer does, algorithms (round robin, least connections, IP hash), health checks, sticky sessions, SSL termination, horizontal scaling, and CDN. Covers the mistakes vibe-coded apps make most, such as one server for everything, and no health check. Use when the user asks to handle more traffic, scale the backend, or stop one server from falling over."
+category: Creation
+include_in_prompt: true

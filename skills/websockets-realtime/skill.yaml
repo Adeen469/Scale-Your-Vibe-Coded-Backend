@@ -1,0 +1,5 @@
+name: websockets-realtime
+title: "WebSockets & Realtime — Live Updates Without Refresh"
+description: "Add realtime features to any app in any language or framework: WebSockets, Server-Sent Events and polling, when to use each, rooms and channels, authentication, scaling with a Redis adapter, reconnection and heartbeat, and fallbacks. Covers the mistakes vibe-coded apps make most, such as polling every second, and no auth on the socket. Use when the user asks for live chat, live notifications, live dashboards, or realtime collaboration."
+category: Creation
+include_in_prompt: true

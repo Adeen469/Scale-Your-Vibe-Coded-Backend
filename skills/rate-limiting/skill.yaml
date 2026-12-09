@@ -1,0 +1,5 @@
+name: rate-limiting
+title: "Rate Limiting — Stop Abuse Before It Stops Your App"
+description: "Add rate limiting to any API or website in any language or framework: fixed window, sliding window, token bucket and leaky bucket algorithms, per-user and per-IP limits, Redis-backed limits, rate-limit headers, 429 handling, login protection, and cost protection against Denial of Wallet. Covers the mistakes vibe-coded apps make most, such as no limit on login or AI endpoints. Use when the user asks to limit requests, stop abuse, or protect an expensive endpoint."
+category: Creation
+include_in_prompt: true

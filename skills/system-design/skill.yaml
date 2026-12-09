@@ -1,0 +1,5 @@
+name: system-design
+title: "System Design — Design Systems That Scale Before You Build Them"
+description: "Design a system before building it, in any language or framework: requirements and capacity estimation, choosing the database, caching, CDN, queues, load balancing, sharding and replication, consistency and availability trade-offs, and failure handling. Covers the mistakes vibe-coded apps make most, such as picking the database first, and no plan for scale. Use when the user asks to design a system, plan a big feature, or prepare for a system design interview."
+category: Creation
+include_in_prompt: true

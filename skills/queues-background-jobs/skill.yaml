@@ -1,0 +1,5 @@
+name: queues-background-jobs
+title: "Queues & Background Jobs — Stop Making Users Wait"
+description: "Move slow work off the request path with queues and background jobs in any language or framework: why queues exist, job types (emails, images, AI calls, webhooks), BullMQ, SQS and Redis queues, retries and dead-letter queues, idempotency, scheduling, and monitoring. Covers the mistakes vibe-coded apps make most, such as sending email inside the request, and a job that runs twice charging twice. Use when the user asks to make the app faster, send email, or run slow work in the background."
+category: Creation
+include_in_prompt: true

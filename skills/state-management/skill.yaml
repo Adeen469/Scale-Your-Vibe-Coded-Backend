@@ -1,0 +1,5 @@
+name: state-management
+title: "State Management — Keep App Data Simple and Predictable"
+description: "Manage state in any frontend in any framework: local state, global state, server state, URL state and form state, when to use each, and the tools that fit (React useState and context, Zustand, Redux, React Query and SWR). Covers the mistakes vibe-coded apps make most, such as putting everything in global state, and fetching the same data five times. Use when the user asks how to manage state, why the UI is out of sync, or which state library to pick."
+category: Creation
+include_in_prompt: true

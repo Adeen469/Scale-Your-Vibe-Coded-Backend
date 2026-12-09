@@ -1,0 +1,5 @@
+name: docker-kubernetes
+title: "Docker & Kubernetes — Ship the Same App Everywhere"
+description: "Containerize any app with Docker and run it on Kubernetes: Dockerfiles, images, Compose, volumes and networks, pods, deployments, services, ingress, config and secrets, health probes, scaling and rollouts. Covers the mistakes vibe-coded apps make most, such as secrets baked into the image, and no health check. Use when the user asks to dockerize an app, deploy with Kubernetes, or fix a container that works locally but not in production."
+category: Creation
+include_in_prompt: true

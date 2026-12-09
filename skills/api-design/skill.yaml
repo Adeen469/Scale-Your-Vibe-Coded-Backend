@@ -1,0 +1,5 @@
+name: api-design
+title: "API Design — Build REST APIs That Don't Break Clients"
+description: "Design clean REST APIs for any language or framework: resources and routes, HTTP verbs and status codes, pagination and filtering, versioning, error format, idempotency, authentication, rate-limit headers, and OpenAPI documentation. Covers the mistakes vibe-coded APIs make most, such as GET requests that change data, 200 for every error, and no pagination. Use when the user asks to build an API, design endpoints, or fix a messy backend."
+category: Creation
+include_in_prompt: true

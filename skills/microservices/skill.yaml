@@ -1,0 +1,5 @@
+name: microservices
+title: "Microservices — Split the App Only When It Earns It"
+description: "Design microservices in any language or framework: when to split and when not to, service boundaries, API gateway, service discovery, communication (REST, events, queues), distributed transactions and sagas, data ownership, and observability. Covers the mistakes vibe-coded apps make most, such as splitting too early, and sharing one database across services. Use when the user asks to split a monolith, build microservices, or fix a distributed mess."
+category: Creation
+include_in_prompt: true

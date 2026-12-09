@@ -1,0 +1,5 @@
+name: ci-cd-pipeline
+title: "CI/CD Pipeline — Test, Build and Deploy on Every Push"
+description: "Build a CI/CD pipeline for any repo in any language or framework with GitHub Actions: test on every push, build on every merge, deploy to staging and production, preview deploys, secrets management, caching, rollback, and notifications. Covers the mistakes vibe-coded apps make most, such as deploying without tests, and secrets in the workflow file. Use when the user asks to automate deploys, add GitHub Actions, or stop deploying by hand."
+category: Creation
+include_in_prompt: true

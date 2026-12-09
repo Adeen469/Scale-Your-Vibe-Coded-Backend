@@ -1,0 +1,5 @@
+name: authorization
+title: "Authorization — Who Can Do What, Enforced on the Server"
+description: "Add authorization to any app in any language or framework: authentication vs authorization, RBAC and ABAC, roles and permissions, JWT vs sessions, middleware and guards, IDOR prevention, admin routes, and least privilege. Covers the mistakes vibe-coded apps make most, such as hiding a button instead of checking the server, and trusting a user ID from the client. Use when the user asks to add roles, protect admin pages, or fix a permission bug."
+category: Creation
+include_in_prompt: true

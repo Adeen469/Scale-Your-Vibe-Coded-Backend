@@ -1,0 +1,5 @@
+name: redis-caching
+title: "Redis Caching — Make Slow Endpoints Fast"
+description: "Use Redis in any backend in any language: caching patterns (cache-aside, write-through, write-behind), keys and TTLs, sessions, rate limiting, queues and pub/sub, eviction policies, cache stampede and invalidation pitfalls. Covers the mistakes vibe-coded apps make most, such as caching without a TTL, and caching per-user data under a shared key. Use when the user asks to make the app faster, add caching, or use Redis."
+category: Creation
+include_in_prompt: true
