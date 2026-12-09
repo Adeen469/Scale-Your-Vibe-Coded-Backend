@@ -59,6 +59,108 @@ You move slow work off the request path and into background jobs, because a requ
 - Monitor queue depth, processing time, failure rate and dead-letter count, because those four numbers tell you whether the system is healthy.
 - Scale workers when the queue grows, because more workers mean faster processing, and the queue tells you when to scale.
 
+## BullMQ code: queue, worker, and job options
+
+- Use this BullMQ example as the template, because it shows the queue, the worker, and every job option that matters in one place.
+
+```js
+import { Queue, Worker, QueueEvents } from "bullmq";
+import IORedis from "ioredis";
+
+const connection = new IORedis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
+
+// 1. The queue: named per job family, one queue per kind of work
+const emailQueue = new Queue("emails", { connection });
+const imageQueue = new Queue("images", { connection });
+
+// 2. Enqueue with explicit options
+await emailQueue.add(
+  "welcome-email",
+  { userId: 123, email: "adeen@example.com" },
+  {
+    jobId: "welcome-123",        // idempotency: same jobId = same job, never duplicated
+    attempts: 3,                 // try at most 3 times, then dead-letter
+    backoff: { type: "exponential", delay: 1000 }, // wait 1s, then 2s, then 4s
+    delay: 5000,                 // wait 5s before the first attempt
+    priority: 1,                 // 1 = highest priority (lower number wins)
+    removeOnComplete: { age: 3600, count: 1000 }, // keep completed jobs 1h, max 1000
+    removeOnFail: { age: 86400 },                  // keep failed jobs 24h for inspection
+  }
+);
+
+// 3. The worker: concurrency limits how many jobs run at once
+const worker = new Worker(
+  "emails",
+  async (job) => {
+    await sendEmail(job.data.email, "Welcome!");
+    return { sentAt: Date.now() };
+  },
+  { connection, concurrency: 10 } // 10 emails in parallel, no more
+);
+
+// 4. Events: log failures and dead-lettered jobs
+const events = new QueueEvents("emails", { connection });
+events.on("failed", ({ jobId, failedReason }) => {
+  console.error(`Job ${jobId} failed: ${failedReason}`);
+});
+```
+
+- Set `maxRetriesPerRequest: null` on the Redis connection, because BullMQ blocks on Redis and the default retry limit breaks it.
+- Keep one queue per job family, because mixing emails and video encoding in one queue means a slow video job blocks every email behind it.
+- Set `concurrency` per worker to match the downstream limit, meaning 10 for an email API with a 10/sec rate limit, and 2 for a CPU-heavy image job on a 2-core machine.
+
+## Dead-letter queue config
+
+- Limit attempts to 3–5 per job, meaning 3 for emails and webhooks, 5 for flaky third-party APIs, because a job that retries forever is a job that is stuck.
+- Use exponential backoff with a base delay of 1,000 ms, meaning waits of 1 s, 2 s, 4 s, 8 s, because a failing service needs time to recover and a fixed 1 s retry hammers it.
+- Name the dead-letter queue after its source, meaning `emails-dlq` for the `emails` queue and `images-dlq` for the `images` queue, because a DLQ named `dlq` tells you nothing about what died.
+- Move the job to the DLQ automatically after the last attempt, because a failed job must be visible, not silently dropped.
+- Alert on DLQ depth, meaning a Slack or email alert when `emails-dlq` passes 10 jobs, and a page when it passes 100, because a dead job is a user who did not get what they paid for.
+- Inspect the DLQ daily and either fix and requeue or delete, because a DLQ that grows without bound is a backlog of broken promises.
+- Keep failed jobs for 24 hours (`removeOnFail: { age: 86400 }`), because the payload is the evidence you need to debug the failure.
+- Never auto-retry a DLQ job on a timer, because a job that failed 5 times will fail a 6th time unless something changed.
+
+## Priority handling
+
+- Use three priority levels, meaning 1 = high, 5 = medium, 10 = low, because three levels are enough to reason about and ten levels are not.
+- Give password-reset and payment emails priority 1, because a user waiting to log in or pay cannot wait behind a newsletter.
+- Give welcome emails and receipts priority 5, because they matter but nobody is blocked waiting for them.
+- Give weekly digests, reports, and thumbnail generation priority 10, because they can wait minutes without anyone noticing.
+- Add a starvation guard, meaning a low-priority job that has waited more than 10 minutes gets promoted to priority 5, and one that has waited more than 30 minutes gets promoted to priority 1, because a queue that only serves high-priority work starves everything else.
+- Cap high-priority jobs at 20% of worker concurrency, meaning 2 of 10 workers are reserved for low-priority work, because a flood of high-priority jobs must not stop the queue entirely.
+- Never use priority as a substitute for a separate queue, because a video-encoding job with priority 1 still blocks the email queue if they share a worker.
+
+## Idempotency keys
+
+- Give every job a unique idempotency key, meaning `welcome-123` for user 123's welcome email and `charge-ord-789` for order 789's payment, because retries, restarts, and duplicates all run jobs twice.
+- Use the business key, not a random UUID, meaning the order ID or the user ID, because the same business event must always produce the same key.
+- Store the result with the key, meaning a completed job writes `{ key, result, finishedAt }` to Redis or the database, so a duplicate job returns the stored result instead of doing the work again.
+- Check the key before doing the work, meaning the worker looks up `idempotency:charge-ord-789` first and skips the charge if it exists, because the check must happen before the side effect, not after.
+- Keep idempotency records for 24–72 hours, because a duplicate arriving after 3 days is a new event, not a retry.
+- Make the key cover the full request, meaning the amount and the recipient as well as the ID, because the same order ID with a different amount is a different charge.
+- Never reuse a key across job types, because `welcome-123` and `receipt-123` are different jobs that happen to share a user.
+
+## Worked example: signup → welcome email + thumbnail pipeline
+
+- A user signs up, and the request must return in under 200 ms, so all slow work goes to queues.
+- The signup handler writes the user to the database (40 ms), enqueues a `welcome-email` job on the `emails` queue with `jobId: "welcome-123"`, `attempts: 3`, `backoff: exponential 1 s`, `priority: 5`, and enqueues a `generate-thumbnails` job on the `images` queue with `jobId: "thumbs-123"`, `attempts: 5`, `priority: 10`, then returns 201 in ~60 ms total.
+- The email worker picks up the welcome job within 1 second, sends the email via the email API (800 ms), and marks the job complete; on a transient API failure it retries after 1 s, then 2 s, then moves to `emails-dlq` and alerts.
+- The image worker picks up the thumbnail job within 5 seconds, downloads the uploaded avatar (300 ms), generates 3 sizes — 64 px, 256 px, 1024 px — at ~400 ms each (1.2 s total), uploads them to storage (600 ms), and writes the URLs to the database, finishing in ~2.5 s.
+- If the same signup request is retried, the `jobId` deduplicates both jobs, so the user gets exactly one welcome email and one set of thumbnails.
+- If the thumbnail job fails 5 times, it lands in `images-dlq`, the alert fires at depth 10, and the user still has a working account with a default avatar, because a failed thumbnail must never block signup.
+- End-to-end timings: request returns in ~60 ms, welcome email lands in ~2 s, thumbnails are ready in ~8 s, and a total failure of the email service delays the email by at most the backoff chain (1 s + 2 s + 4 s = 7 s) before the DLQ alert.
+
+## Pass/fail checklist
+
+- [ ] No slow work (email, images, AI, webhooks, exports) runs inside a request; every one is a queued job.
+- [ ] One queue per job family, with `concurrency` set to match the downstream limit.
+- [ ] Every job has `attempts` of 3–5, exponential backoff from a 1,000 ms base delay, and a DLQ named `<queue>-dlq`.
+- [ ] DLQ alerting is set: alert at depth 10, page at depth 100, failed jobs kept 24 hours.
+- [ ] Priorities use 1 = high, 5 = medium, 10 = low, with a starvation guard promoting jobs after 10 and 30 minutes.
+- [ ] Every job has an idempotency key built from the business ID, checked before the side effect, stored with the result for 24–72 hours.
+- [ ] Queue depth, processing time, failure rate, and DLQ count are monitored, and workers scale when depth grows.
+- [ ] A duplicate enqueue (same `jobId`) produces no duplicate side effect.
+
 ## Report the queue
 
 - List every job with its trigger, its retry policy, and its idempotency key.

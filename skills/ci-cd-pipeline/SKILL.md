@@ -47,6 +47,167 @@ You build a CI/CD pipeline so every push is tested, every merge is built, and ev
 - Roll back by redeploying the last good commit, because a rollback is a deploy of a known-good version, not a fix.
 - Keep the last few deploys available, because a rollback needs something to roll back to.
 
+## Full workflow example: GitHub Actions
+
+- You write one workflow file that does CI on every push and pull request, and CD on every merge to main. Staging deploys automatically; production deploys only after a human approves it in the environment. The example below is Node; the same shape works for Python by swapping `actions/setup-node` for `actions/setup-python` and `npm ci` for `pip install -r requirements.txt`.
+
+```yaml
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rollback_sha:
+        description: "Commit SHA to roll back to (leave empty for a normal deploy)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write   # OIDC only; no long-lived cloud keys in secrets
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (Node ${{ matrix.node }} / ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-node-${{ matrix.node }}-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-${{ matrix.node }}-
+            ${{ runner.os }}-node-
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test -- --coverage
+      - run: npm audit --audit-level=high
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+
+  build:
+    name: Build
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: registry.example.com/web
+          tags: |
+            type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Sign image
+        run: cosign sign --yes ${{ steps.meta.outputs.tags }}
+
+  deploy-staging:
+    name: Deploy to staging
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://staging.example.com
+    steps:
+      - run: ./scripts/deploy.sh staging ${{ github.sha }}
+      - run: ./scripts/smoke-test.sh https://staging.example.com
+
+  deploy-production:
+    name: Deploy to production
+    needs: deploy-staging
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://app.example.com
+    steps:
+      - run: ./scripts/deploy.sh production ${{ github.sha }}
+      - run: ./scripts/smoke-test.sh https://app.example.com
+      - run: ./scripts/verify-metrics.sh
+
+  rollback:
+    name: Roll back
+    if: github.event_name == 'workflow_dispatch' && inputs.rollback_sha != ''
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://app.example.com
+    steps:
+      - run: ./scripts/deploy.sh production ${{ inputs.rollback_sha }}
+      - run: ./scripts/smoke-test.sh https://app.example.com
+```
+
+## Matrix builds
+
+- The matrix above runs 2 Node versions (20 and 22) x 2 operating systems (Ubuntu and Windows) = 4 test jobs per push. Each job is independent, so all 4 finish in the time of the slowest one, usually under 5 minutes.
+- Set `fail-fast: false`, because one failing combination must not hide the results of the others; you want the full picture in one run.
+- Matrix sizing rule: keep the total job count under 8. Two language versions x two OSes is the sweet spot; adding macOS triples the bill for little value unless the app ships a desktop binary.
+- For Python, the matrix is `python: ["3.11", "3.12"]` with `os: [ubuntu-latest, windows-latest]`, and the cache path is `~/.cache/pip` with the key `pip-${{ hashFiles('**/requirements.txt') }}`.
+- Pin the action versions (`actions/checkout@v4`, `actions/cache@v4`): a floating `@v4` major tag is acceptable because the vendor keeps it on the latest v4 patch, but never use `@main` or an unpinned action, because a compromised action release would then run in your pipeline.
+
+## Cache configuration
+
+- Cache dependencies with `actions/cache@v4`, because a cold `npm ci` takes 60-90 seconds and a warm cache takes 5-10 seconds. Over 100 pipeline runs a month, that saves ~2 hours of runner time.
+- Cache key rule: include the OS, the language version, and a hash of the lockfile, e.g. `Linux-node-20-<sha256 of package-lock.json>`. When the lockfile changes, the key changes and the cache rebuilds exactly once.
+- Restore keys fall back gracefully: `Linux-node-20-` then `Linux-node-` let a job reuse an older cache instead of starting cold. A stale cache is safe because `npm ci` still verifies the lockfile and installs anything missing.
+- Cache Docker layers too, with `cache-from: type=gha` and `cache-to: type=gha,mode=max` on the build step. A layer cache cuts image builds from 3-5 minutes to under 60 seconds when only app code changed.
+- Cache limits: GitHub caches expire after 7 days without use and the total cache per repo is capped at 10 GB. Keep the cached paths narrow (`~/.npm`, not the whole home directory) or the cache evicts itself.
+- Never cache `node_modules` directly: cache the package manager's download cache (`~/.npm`, `~/.cache/pip`) and let the install step rebuild the tree from the lockfile. A cached `node_modules` goes stale silently and produces "works in CI, fails in prod" bugs.
+
+## Secrets handling rules
+
+- Store secrets in GitHub Secrets or the environment's secrets, never in the workflow file, never in the repo, and never in a log. A secret printed by `echo` is visible in the run log forever.
+- Scope secrets to the environment that needs them: production database credentials live in the `production` environment only, staging credentials in `staging` only. A staging job must not be able to read a production secret.
+- Prefer OIDC over long-lived keys: set `permissions: id-token: write` and let the workflow assume a short-lived cloud role (15-minute token) instead of storing a permanent access key. A leaked 15-minute token expires on its own.
+- Rotate secrets on a schedule: every 90 days for API keys, immediately when someone with access leaves, and immediately when a secret appears in a log or a commit. A rotation that is not scheduled does not happen.
+- Audit: enable GitHub's audit log and review who accessed environment secrets monthly. If a secret is used in a pull request from a fork, it is not available by design; never work around that with `pull_request_target` unless the workflow is reviewed line by line, because that trigger runs untrusted code with secrets.
+- Sign release artifacts: sign container images with cosign, which uses Ed25519 keys by default, and verify the signature before deploying. Ed25519 is the modern default; do not use legacy asymmetric signing schemes.
+- Mask values in logs with `::add-mask::` when a step must handle a secret value, and set `set -euo pipefail` in shell steps so a failing command stops the job instead of continuing with a half-configured deploy.
+
+## Rollback procedure, with timings
+
+- You roll back by redeploying the last good version, not by fixing forward under pressure. The rollback job in the workflow above takes a commit SHA and deploys it through the same tested path as a normal deploy.
+- Timeline, total under 15 minutes:
+  1. Detect: 0-5 minutes. Alerts fire when the error rate exceeds 1% for 2 minutes or p99 latency exceeds 2x the baseline for 5 minutes. A human is paged; the dashboard link is in the alert.
+  2. Decide: 1 minute. If the error started within 10 minutes of a deploy, roll back first and investigate after. Do not debug in production.
+  3. Roll back: 1-2 minutes. Run the `rollback` workflow with the previous good SHA, or run `kubectl rollout undo deployment/web`, or re-deploy the previous image tag. The command itself takes under 60 seconds; the pods take 1-2 minutes to become ready.
+  4. Verify: 3-5 minutes. Run the smoke tests against production, watch the error rate return under 0.1%, and confirm the version string in the response header matches the rolled-back SHA.
+  5. Communicate: within 15 minutes of detection, post in the team channel: what broke, what version is now live, and that investigation is underway.
+- Keep the last 5 deploys available as immutable image tags (by commit SHA, never overwritten), because a rollback needs something to roll back to. A `latest` tag that was overwritten is not a rollback target.
+- After the rollback, the incident is not closed: write the cause and the fix in the postmortem within 48 hours, and add a regression test for the failure before the fix is deployed again.
+- Database rollbacks are separate: a code rollback never rolls back a migration. Migrations must be backwards-compatible (add columns, never drop them in the same deploy), and a destructive migration needs its own revert script tested on staging first.
+
 ## Notifications and monitoring
 
 - Notify on failure, meaning a message in the team's channel when the pipeline fails, because a failing pipeline nobody sees is a failing pipeline nobody fixes.
@@ -60,6 +221,21 @@ You build a CI/CD pipeline so every push is tested, every merge is built, and ev
 - List the secrets and their scopes.
 - List the rollback procedure.
 - End with a verdict, meaning the pipeline is automatic and safe, or the list of manual steps that remain.
+
+## Pass/fail checklist
+
+- [ ] Tests, lint, type-check, and security audit run on every push and every pull request.
+- [ ] Matrix covers at least 2 language versions x 2 operating systems, with `fail-fast: false` and total jobs under 8.
+- [ ] Dependency cache is configured with a lockfile-hash key and restore-key fallbacks; a cold run installs in under 2 minutes.
+- [ ] Docker layer cache is enabled; image rebuilds after a code-only change take under 60 seconds.
+- [ ] No secret appears in any workflow file, log, or repo file; secrets are scoped per environment.
+- [ ] Production deploy requires a human approval in the `production` environment; staging deploys automatically from main.
+- [ ] Every deploy runs smoke tests and a metrics check before the job reports success.
+- [ ] The last 5 deploys are kept as immutable SHA-tagged images; rollback is a one-click workflow or one command.
+- [ ] Rollback from detection to verified-good is under 15 minutes, and the procedure is written down with the timings above.
+- [ ] Migrations are backwards-compatible; no deploy drops a column or a table.
+- [ ] Release images are signed (cosign / Ed25519) and the signature is verified before deploy.
+- [ ] Pipeline failure notifies the team channel within 1 minute of the failure.
 
 ## Available connectors
 

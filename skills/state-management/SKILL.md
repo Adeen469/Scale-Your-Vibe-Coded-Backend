@@ -53,6 +53,97 @@ You manage state so the UI always shows the truth and the code stays simple. Mos
 - Roll back on error and show the error, because an optimistic update that silently fails lies to the user.
 - Use optimistic updates only for actions that usually succeed, because a failing action that looks successful is worse than a slow one.
 
+## Code example: local vs global vs server state in one app
+
+- Use this labelled React-style example as the template for sorting state, because it shows all three kinds in one small app and nothing is duplicated.
+
+```jsx
+// LOCAL state: only this component cares (modal open flag)
+function LikeButton({ postId }) {
+  const [liked, setLiked] = useState(false); // dies with the component
+  return <button onClick={() => setLiked(!liked)}>{liked ? "♥" : "♡"}</button>;
+}
+
+// GLOBAL state: many components share it (logged-in user, theme, cart)
+const useStore = create((set) => ({
+  user: null,
+  cart: [],
+  addToCart: (item) => set((s) => ({ cart: [...s.cart, item] })),
+}));
+function Header() {
+  const user = useStore((s) => s.user); // reads only `user`, re-renders only when `user` changes
+  return <div>Hi, {user?.name ?? "guest"}</div>;
+}
+
+// SERVER state: lives on the server, fetched and cached by a library
+function PostList() {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["posts", "page-1"],
+    queryFn: () => fetch("/api/posts?page=1").then((r) => r.json()),
+    staleTime: 60_000, // fresh for 60s, no refetch on remount
+  });
+  if (isLoading) return <p>Loading…</p>;
+  if (error) return <p>Failed to load posts.</p>;
+  return data.map((p) => <PostCard key={p.id} post={p} />);
+}
+```
+
+- Never copy `data` from `useQuery` into `useState`, because that creates a second copy that goes stale.
+- Never store the cart in server state, because the cart is client-owned until checkout; never store the post list in global state, because the server already owns it.
+
+## SSR hydration: what breaks and how to fix it
+
+- Never render random values, `Date.now()`, or `Math.random()` during the server render, because the server HTML and the client HTML will differ and React will throw a hydration mismatch.
+- Never render `new Date()` on the server, because the server clock and the client clock differ by seconds and the rendered text will not match; render dates on the client only, or pass a fixed timestamp from the server as a prop.
+- Serialize server state into the page, meaning embed the fetched data as JSON in a `<script>` tag or in the framework's dehydrated state, because the client must start from the exact data the server rendered with.
+- Rehydrate on the client from that serialized state, meaning the query client reads the embedded JSON instead of refetching, because a refetch on load flashes a loading state and wastes a request.
+- Defer browser-only values (window size, localStorage, geolocation) to a client-only effect, because they do not exist on the server and rendering them server-side always mismatches.
+- Keep the server render deterministic, meaning the same props always produce the same HTML, because any nondeterminism is a hydration bug.
+
+## Cache invalidation rules
+
+- Refetch on mutation, meaning after a save, invalidate the query key for that resource, because the cached copy is now stale.
+- Refetch on window focus only when the data must be fresh, meaning a dashboard or inbox refetches on focus, but a static article list does not, because a focus refetch on every page costs requests for nothing.
+- Use stale-while-revalidate with a `staleTime` of 30–60 seconds for lists and 5–10 minutes for profiles, because the UI shows cached data instantly and refreshes quietly in the background.
+- Set `staleTime: 0` for data that must always be fresh, meaning a balance or a stock count, because showing a stale balance is worse than a loading spinner.
+- Use optimistic update plus rollback for likes, toggles and deletes, meaning update the cache immediately, send the request, and restore the previous cache value on error, because the user feels instant feedback and the server still decides the truth.
+- Roll back within one render and show the error, because an optimistic change that stays after a failed request lies to the user.
+- Invalidate by key prefix after a related change, meaning editing a post invalidates `["posts"]` and `["post", id]`, because a narrow key leaves sibling views stale.
+
+## Concrete numbers
+
+- Keep global state under ~50 KB of serialized JSON, because a store bigger than that is almost certainly holding server data that belongs in a query cache.
+- Keep a single global store under ~20 top-level slices, because more slices mean the store has become a junk drawer.
+- Debounce search input by 250–300 ms, because faster debouncing fires a request per keystroke and slower debouncing feels laggy.
+- Debounce autosave by 800–1,000 ms, because a save on every keystroke hammers the server and a save after 1 second still feels instant.
+- Cap `staleTime` at 5 minutes for user-facing lists, because data older than 5 minutes is a stale-UI complaint waiting to happen.
+- Refetch in the background at most once per 30 seconds per query, because more frequent polling wastes bandwidth and battery.
+- Keep optimistic-update rollback latency under 100 ms after the error arrives, because a visible flicker back to the old value is the honest behaviour.
+- Split global state into separate stores when more than 3 unrelated features share one store, because unrelated slices re-render each other for no reason.
+
+## Worked example: a blog post page end to end
+
+- The page shows one post, its comments, a like button, and a comment form, and every piece of state has one home.
+- The post body and comments are server state, fetched with `useQuery(["post", id])` and `useQuery(["post", id, "comments"])`, with `staleTime: 60_000`, because both live on the server and the cache deduplicates the fetch.
+- The like button is local state plus an optimistic update, meaning the heart fills instantly, the mutation fires, and a failed request rolls the heart back and shows "Like failed, try again".
+- The comment draft is form state, held in the form only, and cleared on successful submit, because the draft belongs to the form and nobody else needs it.
+- The logged-in user is global state in a Zustand store, because the header, the comment form, and the like button all read it.
+- The page number of the comments list is URL state (`?page=2`), because a reader can share a link to page 2 of the comments.
+- The server renders the post HTML and embeds the dehydrated query state in the page, so the client hydrates from the same data and shows no loading flash.
+- After posting a comment, the mutation invalidates `["post", id, "comments"]`, so the new comment appears without a manual refresh.
+- Result: 1 fetch for the post, 1 fetch for the comments, 0 duplicated copies, and a like that feels instant.
+
+## Pass/fail checklist
+
+- [ ] Every piece of state is listed with its kind: local, global, server, URL, or form.
+- [ ] No server data is duplicated in client state (no `useState` copy of a query result).
+- [ ] Global store serializes to under ~50 KB and holds no server data.
+- [ ] Server render is deterministic: no `Math.random()`, `Date.now()`, or browser-only values in the server render.
+- [ ] Server state is serialized into the page and rehydrated on the client, with no refetch flash on load.
+- [ ] Every mutation invalidates the query keys it affects, and optimistic updates roll back on error.
+- [ ] Search input is debounced 250–300 ms and autosave 800–1,000 ms.
+- [ ] `staleTime` is set per query (30–60 s for lists, 5–10 min for profiles, 0 for balances).
+
 ## Report the state
 
 - List every piece of state with its kind and where it lives.
