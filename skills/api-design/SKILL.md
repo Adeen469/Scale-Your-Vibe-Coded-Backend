@@ -59,6 +59,17 @@ You design clean REST APIs that any client can use without guessing. A good API 
 - Return rate-limit headers on every response, meaning `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`, and return 429 with a `Retry-After` header when the limit is hit.
 - Make mutating requests idempotent with an `Idempotency-Key` header, because a retried payment must not charge twice.
 - Document the API with OpenAPI, because a documented API is a usable API, and generate the docs from the code so they never go stale.
+- Validate ranges, not only types, on every numeric field, meaning quantity is an integer from 1 to a cap, amounts are positive, and page size is capped, because a correctly typed -1 still breaks orders, balances and pagination.
+- Bind request bodies to an explicit allowlist of fields and reject unknown fields, because mass assignment turns an extra field in the JSON into a changed role, price or owner.
+- Return the same response shape and timing for existing and non-existing accounts on auth-adjacent endpoints, because different errors enumerate your users for attackers.
+
+## Timeouts
+
+- Set a timeout on every call your API makes to another service, meaning database, payment, email and AI calls each get a deadline, because a call with no timeout hangs your request, your worker and eventually your whole server.
+- Pick timeouts from the numbers, meaning 2 seconds for reads and 5 seconds for writes to internal services, 10 seconds maximum for third-party APIs, because a timeout longer than the user will wait only ties up connections.
+- Set a server-side request timeout too, meaning the API itself answers 504 instead of holding the connection open forever, because clients retry and pile up behind a hung endpoint.
+- Retry only idempotent requests after a timeout, with backoff and at most 3 attempts, because a timed-out POST may have succeeded on the server and a blind retry can double-charge.
+- Make the timeout shorter than the caller's timeout at every hop, meaning if the client waits 10 seconds, your API must give up on its dependencies by 8, because the inner call must fail first so the outer layer can still return a clean error.
 
 ## Report the design
 
@@ -292,6 +303,8 @@ async function listUsers({ cursor, limit = 20 }) {
 - [ ] Every webhook is HMAC-signed, timestamp-checked within 5 minutes, and retried at most 6 times over ~24 h.
 - [ ] No endpoint returns 200 for an error, no stack trace or SQL leaks in production errors.
 - [ ] OpenAPI spec lints clean in CI and matches the live API.
+- [ ] Every outbound call has a timeout (2 s reads, 5 s writes, 10 s max third-party), the server answers 504 past its own deadline, and retries happen only on idempotent requests.
+- [ ] Numeric fields validate range as well as type, request bodies bind to a field allowlist with unknown fields rejected, and auth-adjacent errors do not enumerate accounts.
 
 ## Available connectors
 

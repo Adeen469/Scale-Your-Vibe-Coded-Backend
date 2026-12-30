@@ -53,6 +53,17 @@ You manage state so the UI always shows the truth and the code stays simple. Mos
 - Roll back on error and show the error, because an optimistic update that silently fails lies to the user.
 - Use optimistic updates only for actions that usually succeed, because a failing action that looks successful is worse than a slow one.
 
+## Loading, empty and lazy states
+
+- Show a skeleton loader while server state loads, meaning gray placeholder blocks shaped like the real content, because a skeleton tells the user what is coming and stops the layout jumping when data arrives, while a spinner on a blank page feels broken.
+- Match the skeleton to the final layout, meaning same heights, widths and count as the loaded list, and show it only when the load takes over ~200 ms, because a skeleton that flashes for 50 ms or reshapes the page is worse than none.
+- Design an empty state for every list and search, meaning a short line saying nothing is here yet plus one clear action such as "Create your first note", because a blank screen reads as a bug and an empty state turns a dead end into the next step.
+- Separate empty from error, meaning "no results for this search" is not "something went wrong", because the fix for empty is a different search and the fix for error is a retry button.
+- Lazy load below-the-fold images with `loading="lazy"` and explicit width and height, because the browser then skips off-screen images on first paint and the reserved space stops layout shift.
+- Lazy load heavy routes and components with dynamic import, meaning the chart library, editor or admin panel loads only when the user opens it, because shipping every feature in the first bundle makes the first page slow for everyone.
+- Do not lazy load the hero image or the first screen's content, because lazy loading what the user sees first delays the largest paint instead of helping it.
+- Paginate or virtualize long lists instead of rendering thousands of rows, because the DOM, not the fetch, becomes the bottleneck past a few hundred rows.
+
 ## Code example: local vs global vs server state in one app
 
 - Use this labelled React-style example as the template for sorting state, because it shows all three kinds in one small app and nothing is duplicated.
@@ -143,6 +154,8 @@ function PostList() {
 - [ ] Every mutation invalidates the query keys it affects, and optimistic updates roll back on error.
 - [ ] Search input is debounced 250–300 ms and autosave 800–1,000 ms.
 - [ ] `staleTime` is set per query (30–60 s for lists, 5–10 min for profiles, 0 for balances).
+- [ ] Every list and page has a skeleton loader shaped like the content, an empty state with one next action, and an error state with retry.
+- [ ] Below-the-fold images use `loading="lazy"` with width and height set, and heavy routes load by dynamic import, never the hero or first screen.
 
 ## Report the state
 

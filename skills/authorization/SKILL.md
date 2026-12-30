@@ -36,6 +36,9 @@ You add authorization to apps so every user can only do what they are allowed to
 - Use ABAC, attribute-based access control, when permissions depend on context, meaning the owner can edit, a teammate can view, and anyone else cannot, because roles alone cannot express ownership.
 - Check ownership on every resource, meaning a user can only read, edit or delete their own data, because an ID in the URL is not proof of ownership.
 - Never put the role in a client-controlled value, because the role must come from the database or the signed session.
+- Set the role on the server at signup, always to the default user role, and ignore or reject any role, admin or verified field in the signup body, because "signup pe admin" is one extra JSON field when the handler binds the whole body to the user record.
+- Bind request bodies to an allowlist of fields the caller may set, never to the whole record, because mass assignment is how a profile update changes a role, balance or owner id that the form never showed.
+- Check function-level authorization on every endpoint, not only object ownership, meaning a normal user calling an admin-only action directly, such as deleting users or approving payouts, gets a 403 even when the UI never shows the button, because hiding the button is not a check.
 
 ## IDOR prevention
 
@@ -199,6 +202,8 @@ function can(user, action, resource) {
 - [ ] All 8 IDOR test cases pass in CI with two test users.
 - [ ] Admin actions are logged with who, what and when.
 - [ ] No role or user id is trusted from the client; both come from the session or database.
+- [ ] Signup and profile update bind only allowlisted fields, so a role or admin field in the body changes nothing, tested with a real request.
+- [ ] Admin-only actions return 403 for a normal user's token when called directly, not only when reached through the UI.
 
 ## Available connectors
 

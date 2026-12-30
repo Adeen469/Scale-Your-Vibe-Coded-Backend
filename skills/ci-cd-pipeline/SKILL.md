@@ -208,6 +208,21 @@ jobs:
 - After the rollback, the incident is not closed: write the cause and the fix in the postmortem within 48 hours, and add a regression test for the failure before the fix is deployed again.
 - Database rollbacks are separate: a code rollback never rolls back a migration. Migrations must be backwards-compatible (add columns, never drop them in the same deploy), and a destructive migration needs its own revert script tested on staging first.
 
+## Automatic rollback
+
+- Automate the rollback trigger, not just the rollback button, meaning the deploy watches error rate and health checks for the first 5-10 minutes and rolls back by itself when error rate passes 1% or the health endpoint fails twice, because a bad deploy at 2 a.m. cannot wait for a human to notice.
+- Deploy to a small slice first when you can, meaning a canary or staged rollout to 10% of traffic, compare its error rate with the old version, and promote or roll back automatically, because 10% of users hitting a bug beats 100%.
+- Keep the manual one-click rollback as the fallback, because automatic triggers miss slow failures such as wrong data or a broken payment flow that returns 200.
+- Never auto-rollback across a destructive migration, because old code against a new schema can corrupt data, so migrations stay backwards-compatible and the rollback stays code-only.
+
+## Automatic backups
+
+- Back up the database automatically on a schedule, meaning daily full backups at minimum and point-in-time recovery when the provider offers it, because a backup someone must remember to take is a backup that does not exist.
+- Keep backups outside the production account or region, with retention of at least 7 daily and 4 weekly copies, because ransomware, a deleted project or a dead region must not take the backups with it.
+- Test the restore, not just the backup, meaning restore to a scratch database on a schedule, check row counts, and time it, because an untested backup is a hope, not a recovery plan.
+- Alert when a backup job fails or is skipped, because silent backup failure is discovered exactly when the backup is needed.
+- Back up uploaded files and object storage too, not only the database, because rows pointing at deleted files are still data loss.
+
 ## Notifications and monitoring
 
 - Notify on failure, meaning a message in the team's channel when the pipeline fails, because a failing pipeline nobody sees is a failing pipeline nobody fixes.
@@ -236,6 +251,8 @@ jobs:
 - [ ] Migrations are backwards-compatible; no deploy drops a column or a table.
 - [ ] Release images are signed (cosign / Ed25519) and the signature is verified before deploy.
 - [ ] Pipeline failure notifies the team channel within 1 minute of the failure.
+- [ ] Deploys watch error rate and health for 5-10 minutes and roll back automatically past 1% errors, with the manual rollback kept as fallback.
+- [ ] Database and file backups run automatically on a schedule, live outside the production account or region, alert on failure, and a restore is tested with row counts checked.
 
 ## Available connectors
 

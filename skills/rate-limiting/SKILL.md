@@ -45,6 +45,9 @@ You add rate limiting to APIs and websites so one abusive client cannot take the
 - Set a tight limit for signup and password reset, meaning 3 to 5 per hour per IP, because those endpoints send email and cost money.
 - Set a cost-based limit for AI endpoints, meaning a daily budget per user, because one user can spend the whole AI budget in an hour.
 - Set a global limit as a backstop, meaning a maximum requests per second for the whole app, because it stops a flood even when per-user limits fail.
+- Limit by account as well as by IP on login and OTP verification, meaning 5 OTP attempts per code and a lockout after repeated failures, because distributed guessing rotates IPs and only the per-account counter sees the whole attack.
+- Treat credential stuffing as its own pattern, meaning many accounts tried once each from many IPs, so watch failure rate across accounts and step up CAPTCHA or MFA challenges when it spikes, because per-account limits never trip when each account is tried once.
+- Cap request body size, upload size and expensive search or export endpoints, and set timeouts on slow queries, because application-layer denial of service needs no botnet when one request can make the server do minutes of work, including regex inputs that backtrack catastrophically (ReDoS), so user-supplied patterns are never compiled as regex and long inputs are rejected before matching.
 
 ## Headers and errors
 
@@ -176,6 +179,8 @@ return { allowed and 1 or 0, tokens }
 - [ ] Fail-open vs fail-closed is decided per endpoint and written down.
 - [ ] 429 returns `Retry-After` and the standard error shape, never a 200.
 - [ ] A burst test past the limit returns 429 and the headers show the remaining count dropping to 0.
+- [ ] OTP verification is capped per code and per account, and login failure rate across accounts is monitored for credential stuffing.
+- [ ] Body and upload sizes are capped, expensive endpoints have their own limits, and no user input is compiled as a regex.
 
 ## Available connectors
 
